@@ -554,9 +554,10 @@ void main() {
     });
 
     test('dropped medicine box fails', () {
-      final r = mission(boxOffset: const Offset(0.4, 0.0)).finish();
+      final s = mission(boxOffset: const Offset(0.4, 0.0));
+      final r = s.finish();
       expect(crit(r, 'İlaç kutusu taşındı'), isFalse);
-      expect(r.events.any((e) => e['event'] == 'box_dropped'), isTrue);
+      expect(s.eval.events.any((e) => e['event'] == 'box_dropped'), isTrue);
       expect(r.passed, isFalse);
     });
   });
