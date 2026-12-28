@@ -523,7 +523,7 @@ void main() {
       s.run(3.2); // > 2.0 s latchHoldS, <= 5.0 s charge deadline
       expect(s.autoReason, isNull);
       s.chg = true;
-      s.run(2.5);
+      s.run(3.0);
       expect(s.autoReason, 'Şarj başladı');
       final r = s.finish();
       expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));

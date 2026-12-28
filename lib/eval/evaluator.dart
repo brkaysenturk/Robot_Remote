@@ -302,7 +302,7 @@ class TaskEvaluator {
           if (chargeStartT != null && t - chargeStartT! >= Spec.afterChargeHoldS) {
             return 'Şarj başladı';
           }
-          if (latchT != null && t - latchT! >= Spec.chargeDeadlineS + 0.5) {
+          if (chargeStartT == null && latchT != null && t - latchT! >= Spec.chargeDeadlineS + 0.5) {
             return 'Kenetlenme sonrası şarj başlamadı';
           }
         }
