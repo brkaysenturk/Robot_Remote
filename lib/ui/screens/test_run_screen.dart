@@ -43,7 +43,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
   late final RecordStore _store;
   CameraSession _cam = CameraSession();
   final _tracker = ArucoTracker();
-  final _est = MarkerPoseEstimator();
+  late final MarkerPoseEstimator _est;
 
   _Phase _phase = _Phase.ready;
   ExpectedMove _expected = ExpectedMove.forward;
@@ -69,6 +69,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
     _link = context.read<RobotLink>();
     _settings = context.read<SettingsStore>().value;
     _store = context.read<RecordStore>();
+    _est = MarkerPoseEstimator(focalNorm: _settings.focalNorm);
     _analyzer = MotionAnalyzer(_settings);
     _sub = _link.telemetryStream.listen(_onTelemetry);
     WakelockPlus.enable();
@@ -106,8 +107,10 @@ class _TestRunScreenState extends State<TestRunScreen> {
 
   double get _t => _watch.elapsedMicroseconds / 1e6;
 
-  /// Şarj etme and Bütünleşik görev use the camera only (no robot data).
-  bool get _cameraOnly => widget.task == TaskType.charging || widget.task == TaskType.integrated;
+  bool get _hasStationTask => widget.task == TaskType.charging || widget.task == TaskType.integrated;
+
+  /// Şarj etme and Bütünleşik görev use the camera only unless charge telemetry is enabled.
+  bool get _cameraOnly => !_settings.useChargeTelemetry && _hasStationTask;
   bool get _running => _phase == _Phase.running;
 
   // ---------- Camera ----------
@@ -176,13 +179,16 @@ class _TestRunScreenState extends State<TestRunScreen> {
       settings: _settings,
       expected: widget.task == TaskType.direction ? _expected : null,
       // Positions are relative to the station marker, so the station is the origin.
-      stationFloor: _cameraOnly && _est.hasStation ? Offset.zero : null,
+      stationFloor: _hasStationTask && _est.hasStation ? Offset.zero : null,
       headingMarkersConfigured: true,
     );
     _telLog.clear();
     _track.clear();
     _trail.clear();
-    _est.resetFloor(); // one floor for the whole test
+    _lastSeenT = null;
+    _lastStationT = null;
+    _lastBoxT = null;
+    _est.resetFloor(lockStation: _hasStationTask && _est.hasStation); // one floor for the whole test
     if (_settings.recordVideo) _recording = await _cam.startRecording();
     _startedAt = DateTime.now();
     _watch
@@ -225,11 +231,11 @@ class _TestRunScreenState extends State<TestRunScreen> {
     ];
     final passed = criteria.where((c) => c.required).every((c) => c.passed);
     _link.send({'t': 'test', 'ev': 'end', 'task': widget.task.name, 'pass': passed});
-    final st = _cameraOnly && _est.hasStation ? Offset.zero : null;
+    final st = _hasStationTask && _est.hasStation ? Offset.zero : null;
 
     final rec = await _store.append({
       'schema': 3,
-      'app': 'robot_monitor 1.1.0',
+      'app': 'robot_monitor 1.0.0',
       'task': widget.task.name,
       'params': {
         if (widget.task == TaskType.direction) 'expected': _expected.name,
@@ -377,7 +383,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
       ],
       (_cam.isReady, 'Kamera açık', true),
       (_robotVisible, 'Robot işaretçisi okunuyor', true),
-      (_boxVisible, 'İlaç kutusu işaretçisi okunuyor', false),
+      (_boxVisible, 'İlaç kutusu işaretçisi okunuyor', widget.task == TaskType.integrated),
       (_stationVisible, 'İstasyon işaretçisi okunuyor', _cameraOnly),
       (_settings.recordVideo, 'Video kaydı açık', false),
     ];

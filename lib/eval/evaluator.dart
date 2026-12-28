@@ -16,7 +16,6 @@ class Spec {
   static const chargeDeadlineS = 5.0;
   static const maxLinkGapS = 2.0;
   static const integratedWaitS = 5.0;
-  static const integratedMinPathM = 0.8;
   static const staticMaxDriftM = 0.20;
   static const stopHoldS = 2.0;
   static const afterChargeHoldS = 2.0;
@@ -75,14 +74,19 @@ class TaskEvaluator {
   final TaskType task;
   final AppSettings settings;
 
-  /// Şarj etme and Bütünleşik görev are judged by the camera alone: no data from the robot.
-  bool get cameraOnly => task == TaskType.charging || task == TaskType.integrated;
+  /// Şarj etme and Bütünleşik görev are judged by the camera alone unless charge telemetry is enabled.
+  bool get cameraOnly => !settings.useChargeTelemetry && (task == TaskType.charging || task == TaskType.integrated);
   final ExpectedMove? expected;
   final Offset? stationFloor;
   final bool headingMarkersConfigured;
 
   // ---- Camera evidence ----
   int frames = 0, visibleFrames = 0;
+  int boxVisibleFrames = 0;
+  int _boxOffRobotStreak = 0;
+  bool boxDropped = false;
+  double? _lastBoxVisibleT;
+  bool _boxWasSeen = false;
 
   Offset? startPos, lastPos, _odoAnchor;
   double pathM = 0;
@@ -128,6 +132,34 @@ class TaskEvaluator {
     _lastSampleT = t;
     frames++;
     final pos = m.position;
+    if (pose.boxVisible) {
+      boxVisibleFrames++;
+      _boxWasSeen = true;
+      _lastBoxVisibleT = t;
+    }
+    if (pose.boxCorners != null &&
+        pose.boxCorners!.length == 4 &&
+        pose.robotCorners != null &&
+        pose.robotCorners!.length == 4) {
+      final rc = pose.robotCorners!;
+      final bc = pose.boxCorners!;
+      final robotCenter = rc.reduce((a, b) => a + b) / 4.0;
+      final boxCenter = bc.reduce((a, b) => a + b) / 4.0;
+      var sideSum = 0.0;
+      for (var i = 0; i < 4; i++) {
+        sideSum += (rc[(i + 1) % 4] - rc[i]).distance;
+      }
+      final robotSide = sideSum / 4.0;
+      if (robotSide > 1e-4 && (boxCenter - robotCenter).distance > robotSide * 3.5) {
+        _boxOffRobotStreak++;
+        if (_boxOffRobotStreak >= 3 && !boxDropped) {
+          boxDropped = true;
+          events.add({'t': _r(t), 'event': 'box_dropped'});
+        }
+      } else {
+        _boxOffRobotStreak = 0;
+      }
+    }
     if (pose.visible && pos != null) {
       visibleFrames++;
       startPos ??= pos;
@@ -331,6 +363,8 @@ class TaskEvaluator {
     final c = <Criterion>[];
     final net = netDistanceM;
     final visPct = frames == 0 ? 0.0 : visibleFrames * 100 / frames;
+    final boxVisPct = visibleFrames == 0 ? 0.0 : (boxVisibleFrames * 100 / visibleFrames).clamp(0.0, 100.0);
+    final boxLostAtEnd = _boxWasSeen && _lastBoxVisibleT != null && (t - _lastBoxVisibleT! > 3.0) && visibleFrames > 0;
 
     Criterion noFall() => Criterion(
           'Devrilme yok',
@@ -392,7 +426,12 @@ class TaskEvaluator {
         c.add(camera());
 
       case TaskType.charging:
-        _latchCriteria(c);
+        if (cameraOnly) {
+          _latchCriteria(c);
+        } else {
+          _chargeCriteria(c);
+          c.add(link());
+        }
         c.add(noFall());
         c.add(camera());
 
@@ -405,7 +444,23 @@ class TaskEvaluator {
         final wait = longestStaticAfterMove(t, before: latchT);
         c.add(Criterion('Dengede bekleme (≥ ${Spec.integratedWaitS.toInt()} sn)', wait >= Spec.integratedWaitS - 0.05,
             'Hareketten sonra en uzun denge ${wait.toStringAsFixed(1)} sn'));
-        _latchCriteria(c);
+        if (cameraOnly) {
+          _latchCriteria(c);
+        } else {
+          _chargeCriteria(c);
+          c.add(link());
+        }
+        c.add(Criterion(
+          'İlaç kutusu taşındı (ID 919)',
+          boxVisibleFrames > 0 && !boxDropped && !boxLostAtEnd && boxVisPct >= 40.0,
+          boxDropped
+              ? 'İlaç kutusu robottan ayrıldı / düştü'
+              : (boxVisibleFrames == 0
+                  ? 'İlaç kutusu işaretçisi görülmedi'
+                  : (boxLostAtEnd
+                      ? 'İlaç kutusu test bitmeden kayboldu (son görülme ${_lastBoxVisibleT!.toStringAsFixed(1)}. sn)'
+                      : 'Robotun görüldüğü karelerin %${boxVisPct.toStringAsFixed(0)}’inde görüldü')),
+        ));
         c.add(noFall());
         c.add(camera());
     }
@@ -433,6 +488,8 @@ class TaskEvaluator {
       if (!cameraOnly) MapEntry('En uzun bağlantı kesintisi', '${maxLinkGapS.toStringAsFixed(2)} sn'),
       if (cameraOnly) const MapEntry('Robot verisi', 'Kullanılmadı (yalnız kamera)'),
       MapEntry('Kamera izleme oranı', '%${visPct.toStringAsFixed(0)}'),
+      if (task == TaskType.integrated || boxVisibleFrames > 0)
+        MapEntry('İlaç kutusu izleme oranı', '%${boxVisPct.toStringAsFixed(0)}'),
       if (dirTime.entries.any((e) => e.value > 0 && e.key != MoveDir.none))
         MapEntry(
             'Yön süreleri',
@@ -464,8 +521,6 @@ class TaskEvaluator {
     ));
   }
 
-  // Kept for a later version in which the robot reports the charge state.
-  // ignore: unused_element
   void _chargeCriteria(List<Criterion> c) {
     c.add(Criterion('Test şarjsız başladı', chargingAtStart == false,
         chargingAtStart == null ? 'Şarj bilgisi alınamadı' : (chargingAtStart! ? 'Başlangıçta zaten şarj oluyordu' : 'Başlangıçta şarj yok')));

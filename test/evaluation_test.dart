@@ -19,16 +19,20 @@ class Sim {
     TaskType task, {
     ExpectedMove? expected,
     Offset? station,
+    AppSettings settings = const AppSettings(),
+    this.boxVisible = true,
+    this.boxOffset = Offset.zero,
     this.fps = 15,
-  })  : cameraTilt = task == TaskType.charging || task == TaskType.integrated,
+  })  : cameraTilt = !settings.useChargeTelemetry &&
+            (task == TaskType.charging || task == TaskType.integrated),
         eval = TaskEvaluator(
           task: task,
-          settings: const AppSettings(),
+          settings: settings,
           expected: expected,
           stationFloor: station,
           headingMarkersConfigured: true,
         ),
-        analyzer = MotionAnalyzer(const AppSettings());
+        analyzer = MotionAnalyzer(settings);
 
   final TaskEvaluator eval;
   final MotionAnalyzer analyzer;
@@ -40,6 +44,8 @@ class Sim {
   /// Tilt read by the camera from the robot marker (camera-only tasks); otherwise from the robot.
   bool cameraTilt;
   bool visible = true;
+  bool boxVisible;
+  Offset boxOffset;
   double tilt = 0.5;
   bool chg = false;
   double bat = 80;
@@ -57,8 +63,26 @@ class Sim {
       heading = wrapAngle(heading + w * dt * math.pi / 180);
       _i++;
       final jitter = Offset(math.sin(_i * 1.7), math.cos(_i * 2.3)) * 0.005;
+      final robotCorners = visible
+          ? const [
+              Offset(0.45, 0.45),
+              Offset(0.55, 0.45),
+              Offset(0.55, 0.55),
+              Offset(0.45, 0.55),
+            ]
+          : null;
+      final boxCorners = visible && boxVisible
+          ? [
+              const Offset(0.47, 0.47) + boxOffset,
+              const Offset(0.53, 0.47) + boxOffset,
+              const Offset(0.53, 0.53) + boxOffset,
+              const Offset(0.47, 0.53) + boxOffset,
+            ]
+          : null;
       final pose = RobotPose(
         t: t,
+        robotCorners: robotCorners,
+        boxCorners: boxCorners,
         position: visible ? pos + jitter : null,
         heading: visible ? heading : null,
         tiltDeg: visible && cameraTilt ? tilt : null,
@@ -271,6 +295,32 @@ void main() {
       expect(est.floorFromStation, isFalse);
       expect(p!.distance, closeTo(0.5, 2e-3));
     });
+
+    test('flatPose with priorForward warm-start matches full-grid accuracy', () {
+      final floor = FloorFrame.ofStation(poseFromSquare(station().corners, MarkerIds.stationSizeM, k)!);
+      final corners = robot(const Offset(0.3, 0.2), 42.0, 5.0).corners;
+      final full = floor.measure(corners, 0.05, k)!;
+      final warm = floor.measure(corners, 0.05, k, priorLeanDeg: 4.0, priorHeadingRad: 38.0 * deg)!;
+      expect((warm.position - full.position).distance, lessThan(1e-3));
+      expect(radToDeg(wrapAngle(warm.heading - full.heading)).abs(), lessThan(0.2));
+      expect((warm.tiltDeg - full.tiltDeg).abs(), lessThan(0.3));
+    });
+
+    test('resetFloor resets clock state cleanly when t drops back to 0', () {
+      final est = MarkerPoseEstimator();
+      final p1 = est.update(15.0, {
+        MarkerRole.station: station(),
+        MarkerRole.robot: robot(const Offset(0.2, 0.1), 10.0, 20.0),
+      });
+      expect(p1.visible, isTrue);
+      est.resetFloor(lockStation: true);
+      expect(est.floorFromStation, isTrue);
+      final p2 = est.update(0.0, {
+        MarkerRole.robot: robot(const Offset(0.2, 0.1), 10.0, 0.0),
+      });
+      expect(p2.visible, isTrue);
+      expect(p2.tiltDeg, closeTo(0.0, 0.2));
+    });
   });
 
   group('Motion analysis (camera)', () {
@@ -441,13 +491,32 @@ void main() {
       final s = Sim(TaskType.charging)..run(3);
       expect(crit(s.finish(), 'İstasyona kenetlendi'), isFalse);
     });
+
+    test('charging with useChargeTelemetry checks CHG within 5 s', () {
+      final s = Sim(
+        TaskType.charging,
+        station: station,
+        settings: const AppSettings(useChargeTelemetry: true),
+      )..run(1);
+      final d = station - s.pos;
+      s.heading = math.atan2(d.dy, d.dx);
+      s.run(d.distance / 0.25, v: 0.25);
+      s.run(1);
+      s.chg = true;
+      s.run(3);
+      final r = s.finish();
+      expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));
+      expect(crit(r, 'Şarj başladı (robot CHG)'), isTrue);
+      expect(crit(r, 'Yerleşmeden sonra ≤ 5 sn içinde şarj'), isTrue);
+      expect(crit(r, 'Kablosuz iletişim'), isTrue);
+    });
   });
 
   group('Bütünleşik görev (yalnız kamera)', () {
     const station = Offset(1.0, 0.5);
 
-    Sim mission({double wait = 6}) {
-      final s = Sim(TaskType.integrated, station: station)
+    Sim mission({double wait = 6, bool boxVisible = true, Offset boxOffset = Offset.zero}) {
+      final s = Sim(TaskType.integrated, station: station, boxVisible: boxVisible, boxOffset: boxOffset)
         ..run(1)
         ..run(4, v: 0.25) // 1 m out
         ..run(wait); // balances in place
@@ -477,10 +546,24 @@ void main() {
       s.run(3);
       expect(crit(s.finish(), 'Dengede bekleme'), isFalse);
     });
+
+    test('missing medicine box marker fails', () {
+      final r = mission(boxVisible: false).finish();
+      expect(crit(r, 'İlaç kutusu taşındı'), isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('dropped medicine box fails', () {
+      final r = mission(boxOffset: const Offset(0.4, 0.0)).finish();
+      expect(crit(r, 'İlaç kutusu taşındı'), isFalse);
+      expect(r.events.any((e) => e['event'] == 'box_dropped'), isTrue);
+      expect(r.passed, isFalse);
+    });
   });
 
   test('event log labels never crash on new event types', () {
     expect(eventLabel({'t': 1, 'event': 'latched'}), 'İSTASYONA KENETLENDİ');
+    expect(eventLabel({'t': 1, 'event': 'box_dropped'}), 'İLAÇ KUTUSU DÜŞTÜ');
     expect(eventLabel({'t': 1, 'state': 'moving', 'dir': 'forward'}), 'Hareket ediyor');
     expect(eventDirLabel({'t': 1, 'state': 'moving', 'dir': 'forward'}), 'İleri');
     expect(eventLabel({'t': 1, 'event': 'something_new'}), 'something_new');

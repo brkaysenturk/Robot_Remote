@@ -21,13 +21,20 @@ Future<File> buildPdfReport(TestRecord r, IntegrityStatus status) async {
 
   PdfPoint? pt(Map<String, dynamic> e, String k) =>
       e[k] == null ? null : PdfPoint((e['t'] as num).toDouble(), (e[k] as num).toDouble());
-  final tilt = [for (final e in r.telemetry) pt(e, 'tilt')].whereType<PdfPoint>().toList();
+  final telTilt = [for (final e in r.telemetry) pt(e, 'tilt')].whereType<PdfPoint>().toList();
+  final tilt = telTilt.length >= 2
+      ? telTilt
+      : [
+          for (final row in r.track)
+            if (row.length >= 7 && row[0] != null && row[6] != null)
+              PdfPoint(row[0]!.toDouble(), row[6]!.toDouble())
+        ];
   final path = [
     for (final row in r.track)
       if (row.length >= 3 && row[1] != null && row[2] != null) PdfPoint(row[1]!.toDouble(), row[2]!.toDouble())
   ];
   final st = r.stationFloor;
-  final radius = (r.data['settings']?['stationRadiusM'] as num?)?.toDouble() ?? 0.15;
+  final radius = (r.data['settings']?['stationRadiusM'] as num?)?.toDouble() ?? 0.20;
 
   pw.Widget kv(String k, String v) => pw.Padding(
         padding: const pw.EdgeInsets.symmetric(vertical: 1.5),

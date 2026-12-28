@@ -14,6 +14,8 @@ class AppSettings {
     this.turnRateDps = 25,
     this.recordVideo = true,
     this.highResolution = false,
+    this.focalNorm = 0.72,
+    this.useChargeTelemetry = false,
   });
 
   /// |tilt| at or above this angle means the robot has fallen (robot E-Stop: 36°).
@@ -34,6 +36,12 @@ class AppSettings {
   final bool recordVideo;
   final bool highResolution;
 
+  /// Camera focal length divided by frame width (f/W). iPhone 13 1x camera ≈ 0.72.
+  final double focalNorm;
+
+  /// When true, Charging and Integrated tests require wireless link and CHG telemetry.
+  final bool useChargeTelemetry;
+
   AppSettings copyWith({
     double? fallAngleDeg,
     double? recoverAngleDeg,
@@ -42,6 +50,8 @@ class AppSettings {
     double? turnRateDps,
     bool? recordVideo,
     bool? highResolution,
+    double? focalNorm,
+    bool? useChargeTelemetry,
   }) =>
       AppSettings(
         fallAngleDeg: fallAngleDeg ?? this.fallAngleDeg,
@@ -51,6 +61,8 @@ class AppSettings {
         turnRateDps: turnRateDps ?? this.turnRateDps,
         recordVideo: recordVideo ?? this.recordVideo,
         highResolution: highResolution ?? this.highResolution,
+        focalNorm: focalNorm ?? this.focalNorm,
+        useChargeTelemetry: useChargeTelemetry ?? this.useChargeTelemetry,
       );
 
   Map<String, dynamic> toJson() => {
@@ -61,6 +73,8 @@ class AppSettings {
         'turnRateDps': turnRateDps,
         'recordVideo': recordVideo,
         'highResolution': highResolution,
+        'focalNorm': focalNorm,
+        'useChargeTelemetry': useChargeTelemetry,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) {
@@ -74,6 +88,8 @@ class AppSettings {
       turnRateDps: n('turnRateDps', d.turnRateDps),
       recordVideo: j['recordVideo'] as bool? ?? d.recordVideo,
       highResolution: j['highResolution'] as bool? ?? d.highResolution,
+      focalNorm: n('focalNorm', d.focalNorm),
+      useChargeTelemetry: j['useChargeTelemetry'] as bool? ?? d.useChargeTelemetry,
     );
   }
 }

@@ -61,7 +61,10 @@ class _ResultScreenState extends State<ResultScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final df = DateFormat('dd MMMM yyyy, HH:mm:ss', 'tr_TR');
-    final tilts = [for (final e in r.telemetry) if (e['tilt'] != null) (e['tilt'] as num).toDouble()];
+    final telTilts = [for (final e in r.telemetry) if (e['tilt'] != null) (e['tilt'] as num).toDouble()];
+    final tilts = telTilts.length >= 2
+        ? telTilts
+        : [for (final row in r.track) if (row.length >= 7 && row[6] != null) row[6]!.toDouble()];
     final store = context.read<RecordStore>();
     final video = store.videoOf(r);
     final radius = (r.data['settings']?['stationRadiusM'] as num?)?.toDouble() ?? context.read<SettingsStore>().value.stationRadiusM;

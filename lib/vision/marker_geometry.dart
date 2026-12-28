@@ -199,7 +199,7 @@ List<double>? _solve8(List<List<double>> m) {
 /// leans that fit about equally well; when both fit within the corner noise, the one
 /// closest to [priorLean] (the previous frame's, else upright) is taken.
 (Pose3, double) flatPose(List<Offset> corners, double sizeM, Intrinsics k, V3 up, Pose3 initial,
-    {double priorLean = 0}) {
+    {double priorLean = 0, V3? priorForward}) {
   final h = sizeM / 2;
   const model = [Offset(-1, 1), Offset(1, 1), Offset(1, -1), Offset(-1, -1)];
   var a = initial.yAxis - up * initial.yAxis.dot(up);
@@ -273,30 +273,62 @@ List<double>? _solve8(List<List<double>> m) {
   }
 
   const deg = math.pi / 180;
-  // Coarse grid over every heading (the free pose can be tens of degrees off on a small
-  // marker) and lean ±60°; best heading and error for every lean step.
-  const n = 12; // lean steps of 5°
-  final rowE = List.filled(2 * n + 1, double.infinity), rowTh = List.filled(2 * n + 1, 0.0);
-  for (var j = -n; j <= n; j++) {
-    for (var i = -18; i < 18; i++) {
-      final e = err(i * 10 * deg, j * 5 * deg);
-      if (e < rowE[j + n]) {
-        rowE[j + n] = e;
-        rowTh[j + n] = i * 10 * deg;
+  var th = 0.0, ph = 0.0;
+  var foundLocal = false;
+  if (priorForward != null) {
+    final pf = priorForward - up * priorForward.dot(up);
+    if (pf.length > 1e-6) {
+      final pfu = pf.unit;
+      final priorTh = math.atan2(pfu.dot(b), pfu.dot(a));
+      var bestE = double.infinity;
+      var bestTh = priorTh;
+      var bestPh = priorLean.clamp(-60 * deg, 60 * deg);
+      for (var dPh = -25; dPh <= 25; dPh += 5) {
+        final p = (priorLean + dPh * deg).clamp(-60 * deg, 60 * deg);
+        for (var dTh = -30; dTh <= 30; dTh += 5) {
+          final candTh = priorTh + dTh * deg;
+          final e = err(candTh, p);
+          if (e < bestE) {
+            bestE = e;
+            bestTh = candTh;
+            bestPh = p;
+          }
+        }
+      }
+      if (bestE <= 16.0) {
+        th = bestTh;
+        ph = bestPh;
+        foundLocal = true;
       }
     }
   }
-  final minima = [
-    for (var j = 0; j <= 2 * n; j++)
-      if ((j == 0 || rowE[j] <= rowE[j - 1]) && (j == 2 * n || rowE[j] <= rowE[j + 1])) j
-  ];
-  var pick = minima.reduce((p, q) => rowE[p] <= rowE[q] ? p : q);
-  final tol = rowE[pick] + math.max(2.0, rowE[pick]); // px², within the corner noise
-  double off(int j) => ((j - n) * 5 * deg - priorLean).abs();
-  for (final j in minima) {
-    if (rowE[j] <= tol && off(j) < off(pick)) pick = j;
+  if (!foundLocal) {
+    // Coarse grid over every heading (the free pose can be tens of degrees off on a small
+    // marker) and lean ±60°; best heading and error for every lean step.
+    const n = 12; // lean steps of 5°
+    final rowE = List.filled(2 * n + 1, double.infinity), rowTh = List.filled(2 * n + 1, 0.0);
+    for (var j = -n; j <= n; j++) {
+      for (var i = -18; i < 18; i++) {
+        final e = err(i * 10 * deg, j * 5 * deg);
+        if (e < rowE[j + n]) {
+          rowE[j + n] = e;
+          rowTh[j + n] = i * 10 * deg;
+        }
+      }
+    }
+    final minima = [
+      for (var j = 0; j <= 2 * n; j++)
+        if ((j == 0 || rowE[j] <= rowE[j - 1]) && (j == 2 * n || rowE[j] <= rowE[j + 1])) j
+    ];
+    var pick = minima.reduce((p, q) => rowE[p] <= rowE[q] ? p : q);
+    final tol = rowE[pick] + math.max(2.0, rowE[pick]); // px², within the corner noise
+    double off(int j) => ((j - n) * 5 * deg - priorLean).abs();
+    for (final j in minima) {
+      if (rowE[j] <= tol && off(j) < off(pick)) pick = j;
+    }
+    th = rowTh[pick];
+    ph = (pick - n) * 5 * deg;
   }
-  var th = rowTh[pick], ph = (pick - n) * 5 * deg;
   th = search(th, 10 * deg, 2 * deg, (v) => err(v, ph));
   ph = search(ph, 5 * deg, 1 * deg, (v) => err(th, v));
   th = search(th, 2 * deg, 0.5 * deg, (v) => err(v, ph));
@@ -345,16 +377,28 @@ class FloorFrame {
   }
 
   /// Robot measurements from the 4 corners of its top marker in one frame
-  /// (see [flatPose]). [priorLean] is the previous frame's lean in degrees.
+  /// (see [flatPose]). [priorLeanDeg] is the previous frame's lean in degrees.
   ({Offset position, double heading, double tiltDeg, double distanceM})? measure(
     List<Offset> corners,
     double sizeM,
     Intrinsics k, {
     double priorLeanDeg = 0,
+    double? priorHeadingRad,
   }) {
     final free = poseFromSquare(corners, sizeM, k);
     if (free == null) return null;
-    final (p, _) = flatPose(corners, sizeM, k, up, free, priorLean: priorLeanDeg * math.pi / 180);
+    final priorForward = priorHeadingRad == null
+        ? null
+        : (right * math.cos(priorHeadingRad) + forward * math.sin(priorHeadingRad)).unit;
+    final (p, _) = flatPose(
+      corners,
+      sizeM,
+      k,
+      up,
+      free,
+      priorLean: priorLeanDeg * math.pi / 180,
+      priorForward: priorForward,
+    );
     final m = robot(p);
     return (position: m.position, heading: m.heading, tiltDeg: m.tiltDeg, distanceM: p.t.length);
   }

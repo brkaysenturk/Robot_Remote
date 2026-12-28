@@ -33,6 +33,7 @@ extension MoveDirText on MoveDir {
 String eventLabel(Map<String, dynamic> e) => switch (e['event']) {
       'charge_start' => 'ŞARJ BAŞLADI',
       'latched' => 'İSTASYONA KENETLENDİ',
+      'box_dropped' => 'İLAÇ KUTUSU DÜŞTÜ',
       final String other => other,
       _ => MotionState.values.asNameMap()[e['state']]?.label ?? '—',
     };
@@ -99,11 +100,13 @@ class RobotPose {
 /// No setup is needed: the marker IDs and sizes are fixed ([MarkerIds]) and the floor is
 /// taken from the station marker lying flat on the station.
 class MarkerPoseEstimator {
-  MarkerPoseEstimator();
+  MarkerPoseEstimator({this.focalNorm = MarkerIds.focalNorm});
 
+  final double focalNorm;
   final _heading = AngleFilter(0.4);
   Offset? _pos;
   double? _tilt;
+  double? _lastHeadingRad;
   double _lastSeen = -1e9;
 
   /// Station marker corners, smoothed over all frames (the station does not move).
@@ -124,10 +127,19 @@ class MarkerPoseEstimator {
 
   /// Picks the floor again at the next robot sighting (call at the start of a test, so that
   /// one floor is used for the whole test).
-  void resetFloor() {
-    _floor = null;
-    _floorFromStation = false;
+  void resetFloor({bool lockStation = false}) {
+    _lastSeen = -1e9;
     _pos = null;
+    _tilt = null;
+    _lastHeadingRad = null;
+    _heading.reset();
+    if (lockStation && _station != null) {
+      _floor = _stationFloor();
+      _floorFromStation = _floor != null;
+    } else {
+      _floor = null;
+      _floorFromStation = false;
+    }
   }
 
   void _addStation(MarkerSighting s) {
@@ -143,7 +155,7 @@ class MarkerPoseEstimator {
   FloorFrame? _stationFloor() {
     final p = _station == null
         ? null
-        : poseFromSquare(_station!, MarkerIds.stationSizeM, Intrinsics.forFrame(_stationFrame!));
+        : poseFromSquare(_station!, MarkerIds.stationSizeM, Intrinsics.forFrame(_stationFrame!, focalNorm));
     return p == null ? null : FloorFrame.ofStation(p);
   }
 
@@ -154,7 +166,7 @@ class MarkerPoseEstimator {
     Offset? pos;
     double? heading, tilt, dist;
     if (robot != null) {
-      final k = Intrinsics.forFrame(robot.frame);
+      final k = Intrinsics.forFrame(robot.frame, focalNorm);
       if (_floor == null) {
         final sf = _stationFloor();
         if (sf != null) {
@@ -169,17 +181,25 @@ class MarkerPoseEstimator {
           }
         }
       }
-      final m = _floor?.measure(robot.corners, MarkerIds.robotSizeM, k,
-          priorLeanDeg: t - _lastSeen > 0.5 ? 0 : (_tilt ?? 0));
+      final stale = t - _lastSeen > 0.5;
+      final m = _floor?.measure(
+        robot.corners,
+        MarkerIds.robotSizeM,
+        k,
+        priorLeanDeg: stale ? 0 : (_tilt ?? 0),
+        priorHeadingRad: stale ? null : _lastHeadingRad,
+      );
       if (m != null) {
-        if (t - _lastSeen > 0.5) {
+        if (stale) {
           _pos = null;
           _tilt = null;
+          _lastHeadingRad = null;
           _heading.reset();
         }
         _lastSeen = t;
         _pos = _pos == null ? m.position : Offset.lerp(_pos, m.position, 0.5);
         _tilt = _tilt == null ? m.tiltDeg : _tilt! + (m.tiltDeg - _tilt!) * 0.5;
+        _lastHeadingRad = m.heading;
         pos = _pos;
         heading = _heading.update(m.heading);
         tilt = _tilt;

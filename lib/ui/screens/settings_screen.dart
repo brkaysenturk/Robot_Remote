@@ -45,6 +45,16 @@ class SettingsScreen extends StatelessWidget {
             slider('Hareket eşiği (kamera)', 'cm/s', s.moveSpeedMps * 100, 2, 20, 18,
                 (v) => store.update(s.copyWith(moveSpeedMps: v / 100))),
             slider('Dönüş eşiği (kamera)', '°/s', s.turnRateDps, 5, 60, 55, (v) => store.update(s.copyWith(turnRateDps: v))),
+            slider('Kamera odak oranı (f/W)', '', s.focalNorm, 0.60, 0.95, 35,
+                (v) => store.update(s.copyWith(focalNorm: v)),
+                decimals: 2,
+                help: 'iPhone 13 ana kamera: 0,72 · Genel Android: 0,77. Mesafe ölçeğini düzeltir.'),
+            SwitchListTile(
+              title: const Text('Şarj sinyaliyle (CHG) doğrula'),
+              subtitle: const Text('Açıkken Şarj ve Bütünleşik testlerde kablosuz bağlantı ve robottan 5 sn içinde CHG sinyali beklenir; kapalıyken yalnız kamera kullanılır.'),
+              value: s.useChargeTelemetry,
+              onChanged: (v) => store.update(s.copyWith(useChargeTelemetry: v)),
+            ),
             SwitchListTile(
               title: const Text('Testi videoya kaydet'),
               subtitle: const Text('Test boyunca kamera görüntüsü kayda eklenir ve özeti (SHA-256) mühürlenir.'),
@@ -69,8 +79,8 @@ class SettingsScreen extends StatelessWidget {
               Text(
                 '• Statik denge: ${Spec.staticBalanceS.toInt()} sn\n'
                 '• Yönlendirme: ${Spec.minDistanceM}–${Spec.maxDistanceM} m\n'
-                '• Şarj: yerleşmeden sonra ≤ ${Spec.chargeDeadlineS.toInt()} sn\n'
-                '• Bütünleşik görevde bekleme: ≥ ${Spec.integratedWaitS.toInt()} sn\n'
+                '• Kenetlenme: istasyon alanında ${Spec.latchHoldS.toInt()} sn sabit (CHG açıksa ≤ ${Spec.chargeDeadlineS.toInt()} sn)\n'
+                '• Bütünleşik görev: ≥ ${(Spec.integratedMinMoveM * 100).toInt()} cm hareket, ≥ ${Spec.integratedWaitS.toInt()} sn denge, ilaç kutusu (ID 919)\n'
                 '• İletişim: 1 Hz, kesinti ≤ ${Spec.maxLinkGapS.toInt()} sn',
                 style: t.textTheme.bodyMedium,
               ),
