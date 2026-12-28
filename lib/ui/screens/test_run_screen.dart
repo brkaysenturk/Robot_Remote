@@ -108,9 +108,6 @@ class _TestRunScreenState extends State<TestRunScreen> {
   double get _t => _watch.elapsedMicroseconds / 1e6;
 
   bool get _hasStationTask => widget.task == TaskType.charging || widget.task == TaskType.integrated;
-
-  /// Şarj etme and Bütünleşik görev use the camera only unless charge telemetry is enabled.
-  bool get _cameraOnly => !_settings.useChargeTelemetry && _hasStationTask;
   bool get _running => _phase == _Phase.running;
 
   // ---------- Camera ----------
@@ -121,8 +118,8 @@ class _TestRunScreenState extends State<TestRunScreen> {
     if (!mounted || _phase == _Phase.finishing) return;
     final t = _running ? _t : _clock.elapsedMicroseconds / 1e6;
     final pose = _est.update(t, found);
-    // Tilt: from the camera when the robot marker is visible, otherwise from the robot.
-    final tilt = pose.tiltDeg ?? (!_cameraOnly && _link.telemetryFresh ? _link.latest?.tilt : null);
+    // Tilt: prefer live robot IMU tilt, fall back to camera marker tilt.
+    final tilt = (_link.telemetryFresh ? _link.latest?.tilt : null) ?? pose.tiltDeg;
     final m = _analyzer.update(pose, tilt);
     if (pose.visible) _lastSeenT = t;
     if (pose.stationVisible) _lastStationT = t;
@@ -164,7 +161,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
   // ---------- Telemetry ----------
 
   void _onTelemetry(Telemetry tel) {
-    if (!_running || _cameraOnly) return;
+    if (!_running) return;
     final t = _t;
     _eval!.addTelemetry(t, tel);
     _telLog.add(tel.toLogJson(t));
@@ -196,7 +193,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
       ..start();
     _link.resetGapMonitor();
     final seed = _link.latest;
-    if (!_cameraOnly && seed != null && _link.telemetryFresh) {
+    if (seed != null && _link.telemetryFresh) {
       _eval!.addTelemetry(0, seed); // state at t = 0
       _telLog.add(seed.toLogJson(0));
     }
@@ -377,10 +374,8 @@ class _TestRunScreenState extends State<TestRunScreen> {
 
   List<(bool ok, String text, bool blocking)> _checks() {
     return [
-      if (!_cameraOnly) ...[
-        (_link.isConnected, 'Robot bağlı', true),
-        (_link.telemetryFresh, 'Şarj, eğim ve pil bilgisi geliyor', true),
-      ],
+      (_link.isConnected, 'Robot bağlı', true),
+      (_link.telemetryFresh, 'Şarj, eğim ve pil bilgisi geliyor', true),
       (_cam.isReady, 'Kamera açık', true),
       (_robotVisible, 'Robot işaretçisi okunuyor', true),
       (_boxVisible, 'İlaç kutusu işaretçisi okunuyor', widget.task == TaskType.integrated),
@@ -434,7 +429,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
             ),
           ),
         const SizedBox(height: 8),
-        if (!_link.isConnected && !_cameraOnly)
+        if (!_link.isConnected)
           OutlinedButton.icon(
             icon: const Icon(Icons.link, size: 18),
             label: const Text('Bağlan'),
@@ -474,43 +469,35 @@ class _TestRunScreenState extends State<TestRunScreen> {
         const SizedBox(height: 6),
         MotionCard(motion: _motion, margin: EdgeInsets.zero, compact: true),
         const SizedBox(height: 6),
-        if (_cameraOnly)
-          StatTile(
-            label: 'Eğim (kamera)',
-            value: _pose?.tiltDeg == null ? '—' : '${_pose!.tiltDeg!.toStringAsFixed(1)}°',
-            icon: Icons.straighten,
-            color: (_pose?.tiltDeg?.abs() ?? 0) >= _settings.recoverAngleDeg ? Colors.orange : null,
-          )
-        else
-          Row(
-            children: [
-              Expanded(
-                child: StatTile(
-                  label: 'Şarj',
-                  value: tel == null ? '—' : (tel.charging ? 'Var' : 'Yok'),
-                  icon: Icons.bolt,
-                  color: tel?.charging == true ? passColor : null,
-                ),
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                label: 'Şarj',
+                value: tel == null ? '—' : (tel.charging ? 'Var' : 'Yok'),
+                icon: Icons.bolt,
+                color: tel?.charging == true ? passColor : null,
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: StatTile(
-                  label: 'Eğim',
-                  value: tel?.tilt == null ? '—' : '${tel!.tilt!.toStringAsFixed(1)}°',
-                  icon: Icons.straighten,
-                  color: (tel?.tilt?.abs() ?? 0) >= _settings.recoverAngleDeg ? Colors.orange : null,
-                ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: StatTile(
+                label: 'Eğim',
+                value: tel?.tilt == null ? '—' : '${tel!.tilt!.toStringAsFixed(1)}°',
+                icon: Icons.straighten,
+                color: (tel?.tilt?.abs() ?? 0) >= _settings.recoverAngleDeg ? Colors.orange : null,
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: StatTile(
-                  label: 'Pil',
-                  value: batteryText(tel?.battery),
-                  icon: batteryIcon(tel?.battery, tel?.charging ?? false),
-                ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: StatTile(
+                label: 'Pil',
+                value: batteryText(tel?.battery),
+                icon: batteryIcon(tel?.battery, tel?.charging ?? false),
               ),
-            ],
-          ),
+            ),
+          ],
+        ),
         const SizedBox(height: 6),
         if (_eval != null)
           for (final e in _eval!.liveMetrics(elapsed))
@@ -524,19 +511,18 @@ class _TestRunScreenState extends State<TestRunScreen> {
               ),
             ),
         const SizedBox(height: 4),
-        if (!_cameraOnly)
-          Row(
-            children: [
-              Icon(Icons.wifi_tethering, size: 16, color: gap > Spec.maxLinkGapS ? failColor : passColor),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${_link.rateHz.toStringAsFixed(1)} Hz · en uzun kesinti ${gap.toStringAsFixed(1)} sn',
-                  style: t.textTheme.bodySmall?.copyWith(color: gap > Spec.maxLinkGapS ? failColor : null),
-                ),
+        Row(
+          children: [
+            Icon(Icons.wifi_tethering, size: 16, color: gap > Spec.maxLinkGapS ? failColor : passColor),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${_link.rateHz.toStringAsFixed(1)} Hz · en uzun kesinti ${gap.toStringAsFixed(1)} sn',
+                style: t.textTheme.bodySmall?.copyWith(color: gap > Spec.maxLinkGapS ? failColor : null),
               ),
-            ],
-          ),
+            ),
+          ],
+        ),
         Row(
           children: [
             Icon(

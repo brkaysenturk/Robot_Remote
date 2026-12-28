@@ -449,7 +449,8 @@ void main() {
       expect(s.autoReason, 'Robot istasyona kenetlendi');
       final r = s.finish();
       expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));
-      expect(r.criteria.any((c) => c.label.startsWith('Kablosuz')), isFalse);
+      expect(crit(r, 'Kablosuz iletişim'), isTrue);
+      expect(r.criteria.any((c) => c.label.startsWith('Şarj başladı')), isFalse);
     });
 
     test('stopping 40 cm short of the station is not latched', () {
@@ -466,11 +467,14 @@ void main() {
       expect(crit(s.finish(), 'İstasyona kenetlendi'), isFalse);
     });
 
-    test('robot data is ignored (no telemetry needed)', () {
+    test('battery, tilt and link are recorded while CHG check is disabled', () {
       final s = dock();
-      expect(s.eval.telemetryCount, 0);
-      s.chg = true;
-      expect(s.finish().passed, isTrue);
+      expect(s.eval.telemetryCount, greaterThan(0));
+      expect(s.eval.batteryLast, 80);
+      final r = s.finish();
+      expect(r.passed, isTrue);
+      expect(crit(r, 'Kablosuz iletişim'), isTrue);
+      expect(r.criteria.any((c) => c.label.startsWith('Şarj başladı')), isFalse);
     });
 
     test('a fall seen by the camera fails', () {

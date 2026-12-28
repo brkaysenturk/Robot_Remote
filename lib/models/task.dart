@@ -24,8 +24,8 @@ extension TaskTypeInfo on TaskType {
   String get metric => switch (this) {
         TaskType.staticBalance => '30 sn dengede kalmak',
         TaskType.direction => 'Doğru yön ve kat edilen mesafe (0,8–1,2 m)',
-        TaskType.charging => 'Robotun şarj istasyonuna kenetlenmesi (kamera)',
-        TaskType.integrated => 'Hareket, dengede bekleme ve istasyona kenetlenme (kamera)',
+        TaskType.charging => 'İstasyona yerleşme ve 5 sn içinde şarj başlangıcı',
+        TaskType.integrated => 'İlaç kutusunu düşürmeden taşıma, 5 sn denge ve istasyona yerleşme',
       };
 
   String get description => switch (this) {
@@ -33,10 +33,8 @@ extension TaskTypeInfo on TaskType {
             '30 sn dolunca test kendiliğinden biter.',
         TaskType.direction => 'Eldivenle tek komut verilir. Yön ve kat edilen mesafe kameradan ölçülür; '
             'robot durup 2 sn beklediğinde test biter.',
-        TaskType.charging => 'Uygulama yalnız izler: robot istasyona kendisi gider; kamera, robot istasyonun yanında '
-            '2 sn sabit kalınca kenetlendi sayar. Robottan veri alınmaz.',
-        TaskType.integrated => 'Uygulama yalnız izler: kamera robotun hareket ettiğini, en az 5 sn dengede beklediğini ve '
-            'istasyona kenetlendiğini değerlendirir. Robottan veri alınmaz.',
+        TaskType.charging => 'Robot istasyona otonom yerleşir; kamera konumu, robot ise eğim ve pil bilgisini gönderir. Ayarlarda CHG doğrulaması açıksa 5 sn içinde şarj sinyali de kontrol edilir.',
+        TaskType.integrated => 'Kamera hareketi, 5 sn dengeyi, ilaç kutusunu ve kenetlenmeyi; robot ise eğim, pil ve (açıksa) şarj sinyalini raporlar.',
       };
 
   IconData get icon => switch (this) {

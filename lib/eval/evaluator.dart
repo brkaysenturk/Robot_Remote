@@ -74,8 +74,9 @@ class TaskEvaluator {
   final TaskType task;
   final AppSettings settings;
 
-  /// Şarj etme and Bütünleşik görev are judged by the camera alone unless charge telemetry is enabled.
-  bool get cameraOnly => !settings.useChargeTelemetry && (task == TaskType.charging || task == TaskType.integrated);
+  /// When true, Charging and Integrated tests also require robot CHG telemetry within 5 s.
+  bool get checkChargeSignal =>
+      settings.useChargeTelemetry && (task == TaskType.charging || task == TaskType.integrated);
   final ExpectedMove? expected;
   final Offset? stationFloor;
   final bool headingMarkersConfigured;
@@ -125,7 +126,7 @@ class TaskEvaluator {
   void addPose(RobotPose pose, MotionSnapshot m) {
     final t = pose.t;
     final imuTiltFresh = _lastImuTiltT != null && t - _lastImuTiltT! <= 2.0;
-    if (pose.tiltDeg != null && (cameraOnly || !imuTiltFresh)) {
+    if (pose.tiltDeg != null && !imuTiltFresh) {
       _tiltSample(t, pose.tiltDeg!);
     }
     final dt = (t - _lastSampleT).clamp(0.0, 0.5);
@@ -245,7 +246,6 @@ class TaskEvaluator {
   double? lastTilt;
 
   void addTelemetry(double t, Telemetry tel) {
-    if (cameraOnly) return; // judged by the camera only
     telemetryCount++;
     // When robot IMU tilt is available, prefer it over noisier camera ArUco tilt.
     if (tel.tilt != null) {
@@ -296,7 +296,7 @@ class TaskEvaluator {
         if (_moved && stationarySince != null && t - stationarySince! >= Spec.stopHoldS) return 'Robot durdu';
       case TaskType.charging:
       case TaskType.integrated:
-        if (cameraOnly) {
+        if (!checkChargeSignal) {
           if (latchT != null) return 'Robot istasyona kenetlendi';
         } else {
           if (chargeStartT != null && t - chargeStartT! >= Spec.afterChargeHoldS) {
@@ -441,12 +441,12 @@ class TaskEvaluator {
         c.add(camera());
 
       case TaskType.charging:
-        if (cameraOnly) {
-          _latchCriteria(c);
-        } else {
+        if (checkChargeSignal) {
           _chargeCriteria(c);
-          c.add(link());
+        } else {
+          _latchCriteria(c);
         }
+        c.add(link());
         c.add(noFall());
         c.add(camera());
 
@@ -459,12 +459,12 @@ class TaskEvaluator {
         final wait = longestStaticAfterMove(t, before: latchT);
         c.add(Criterion('Dengede bekleme (≥ ${Spec.integratedWaitS.toInt()} sn)', wait >= Spec.integratedWaitS - 0.05,
             'Hareketten sonra en uzun denge ${wait.toStringAsFixed(1)} sn'));
-        if (cameraOnly) {
-          _latchCriteria(c);
-        } else {
+        if (checkChargeSignal) {
           _chargeCriteria(c);
-          c.add(link());
+        } else {
+          _latchCriteria(c);
         }
+        c.add(link());
         c.add(Criterion(
           'İlaç kutusu taşındı (ID 919)',
           boxVisibleFrames > 0 && !boxDropped && !boxLostAtEnd && boxVisPct >= 40.0,
@@ -499,9 +499,8 @@ class TaskEvaluator {
       if (batteryStart != null) MapEntry('Pil (başlangıç)', '%${batteryStart!.toStringAsFixed(0)}'),
       if (batteryAtCharge != null) MapEntry('Pil (şarj başında)', '%${batteryAtCharge!.toStringAsFixed(0)}'),
       if (batteryLast != null) MapEntry('Pil (bitiş)', '%${batteryLast!.toStringAsFixed(0)}'),
-      if (!cameraOnly) MapEntry('Telemetri mesajı', '$telemetryCount'),
-      if (!cameraOnly) MapEntry('En uzun bağlantı kesintisi', '${maxLinkGapS.toStringAsFixed(2)} sn'),
-      if (cameraOnly) const MapEntry('Robot verisi', 'Kullanılmadı (yalnız kamera)'),
+      MapEntry('Telemetri mesajı', '$telemetryCount'),
+      MapEntry('En uzun bağlantı kesintisi', '${maxLinkGapS.toStringAsFixed(2)} sn'),
       MapEntry('Kamera izleme oranı', '%${visPct.toStringAsFixed(0)}'),
       if (task == TaskType.integrated || boxVisibleFrames > 0)
         MapEntry('İlaç kutusu izleme oranı', '%${boxVisPct.toStringAsFixed(0)}'),

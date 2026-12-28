@@ -51,7 +51,7 @@ class SettingsScreen extends StatelessWidget {
                 help: 'iPhone 13 ana kamera: 0,72 · Genel Android: 0,77. Mesafe ölçeğini düzeltir.'),
             SwitchListTile(
               title: const Text('Şarj sinyaliyle (CHG) doğrula'),
-              subtitle: const Text('Açıkken Şarj ve Bütünleşik testlerde kablosuz bağlantı ve robottan 5 sn içinde CHG sinyali beklenir; kapalıyken yalnız kamera kullanılır.'),
+              subtitle: const Text('Açıkken Şarj ve Bütünleşik testlerde 5 sn içinde robottan CHG sinyali beklenir; kapalıyken eğim, pil ve kablosuz bağlantı yine izlenir, yalnız CHG şartı aranmaz.'),
               value: s.useChargeTelemetry,
               onChanged: (v) => store.update(s.copyWith(useChargeTelemetry: v)),
             ),
