@@ -19,7 +19,7 @@ class Spec {
   static const staticMaxDriftM = 0.20;
   static const stopHoldS = 2.0;
   static const afterChargeHoldS = 2.0;
-  static const settledTiltRangeDeg = 3.0;
+  static const settledTiltRangeDeg = 8.0;
   static const minVisibility = 60.0;
 
   /// The robot counts as latched after standing still at the charging position this long.
@@ -124,8 +124,8 @@ class TaskEvaluator {
 
   void addPose(RobotPose pose, MotionSnapshot m) {
     final t = pose.t;
-    if (pose.tiltDeg != null) {
-      _lastCameraTiltT = t;
+    final imuTiltFresh = _lastImuTiltT != null && t - _lastImuTiltT! <= 2.0;
+    if (pose.tiltDeg != null && (cameraOnly || !imuTiltFresh)) {
       _tiltSample(t, pose.tiltDeg!);
     }
     final dt = (t - _lastSampleT).clamp(0.0, 0.5);
@@ -171,6 +171,7 @@ class TaskEvaluator {
         if (d >= 0.02) {
           pathM += d;
           _odoAnchor = pos;
+          if (pathM >= 0.10) firstMoveT ??= t;
         }
       }
     }
@@ -203,7 +204,10 @@ class TaskEvaluator {
       if (inStationZone) {
         _zoneEnterT ??= t;
         if (s != MotionState.moving && s != MotionState.turning) {
-          atStationStillSince ??= math.max(_zoneEnterT!, math.min(m.stillSince ?? t, t));
+          final stillT = math.max(_zoneEnterT!, math.min(m.stillSince ?? t, t));
+          if (atStationStillSince == null || stillT > atStationStillSince!) {
+            atStationStillSince = stillT;
+          }
         } else {
           atStationStillSince = null;
         }
@@ -225,7 +229,7 @@ class TaskEvaluator {
 
   }
 
-  double? _lastCameraTiltT;
+  double? _lastImuTiltT;
   int tiltSamples = 0;
 
   void _tiltSample(double t, double tilt) {
@@ -235,7 +239,7 @@ class TaskEvaluator {
     maxAbsTilt = math.max(maxAbsTilt, a);
     if (a >= settings.fallAngleDeg) fallT ??= t;
     _recentTilt.add(MapEntry(t, tilt));
-    _recentTilt.removeWhere((e) => e.key < t - 3);
+    _recentTilt.removeWhere((e) => e.key < t - 1.5);
   }
 
   double? lastTilt;
@@ -243,9 +247,11 @@ class TaskEvaluator {
   void addTelemetry(double t, Telemetry tel) {
     if (cameraOnly) return; // judged by the camera only
     telemetryCount++;
-    // The robot's own tilt is used only while the camera cannot see the robot marker.
-    final cameraTiltFresh = _lastCameraTiltT != null && t - _lastCameraTiltT! <= 1.0;
-    if (tel.tilt != null && !cameraTiltFresh) _tiltSample(t, tel.tilt!);
+    // When robot IMU tilt is available, prefer it over noisier camera ArUco tilt.
+    if (tel.tilt != null) {
+      _lastImuTiltT = t;
+      _tiltSample(t, tel.tilt!);
+    }
     if (tel.battery != null) {
       batteryStart ??= tel.battery;
       batteryLast = tel.battery;
@@ -290,7 +296,16 @@ class TaskEvaluator {
         if (_moved && stationarySince != null && t - stationarySince! >= Spec.stopHoldS) return 'Robot durdu';
       case TaskType.charging:
       case TaskType.integrated:
-        if (latchT != null) return 'Robot istasyona kenetlendi';
+        if (cameraOnly) {
+          if (latchT != null) return 'Robot istasyona kenetlendi';
+        } else {
+          if (chargeStartT != null && t - chargeStartT! >= Spec.afterChargeHoldS) {
+            return 'Şarj başladı';
+          }
+          if (latchT != null && t - latchT! >= Spec.chargeDeadlineS + 0.5) {
+            return 'Kenetlenme sonrası şarj başlamadı';
+          }
+        }
     }
     return null;
   }

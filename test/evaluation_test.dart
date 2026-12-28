@@ -510,6 +510,35 @@ void main() {
       expect(crit(r, 'Yerleşmeden sonra ≤ 5 sn içinde şarj'), isTrue);
       expect(crit(r, 'Kablosuz iletişim'), isTrue);
     });
+
+    test('useChargeTelemetry waits up to 5 s after latch before auto-finishing', () {
+      final s = Sim(
+        TaskType.charging,
+        station: station,
+        settings: const AppSettings(useChargeTelemetry: true),
+      )..run(1);
+      final d = station - s.pos;
+      s.heading = math.atan2(d.dy, d.dx);
+      s.run(d.distance / 0.25, v: 0.25);
+      s.run(3.2); // > 2.0 s latchHoldS, <= 5.0 s charge deadline
+      expect(s.autoReason, isNull);
+      s.chg = true;
+      s.run(2.5);
+      expect(s.autoReason, 'Şarj başladı');
+      final r = s.finish();
+      expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));
+    });
+
+    test('slow homing below default 6 cm/s move threshold still latches and passes', () {
+      final s = Sim(TaskType.charging, station: const Offset(1.0, 0.85))..run(1);
+      final d = const Offset(1.0, 0.85) - s.pos;
+      s.heading = math.atan2(d.dy, d.dx);
+      s.run(d.distance / 0.045, v: 0.045);
+      s.run(3);
+      expect(s.autoReason, 'Robot istasyona kenetlendi');
+      final r = s.finish();
+      expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));
+    });
   });
 
   group('Bütünleşik görev (yalnız kamera)', () {

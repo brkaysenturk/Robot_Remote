@@ -55,6 +55,34 @@ class _ControlTabState extends State<ControlTab> {
 
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
       Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+        child: Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: passColor),
+              onPressed: () => link.command('arm'),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: const Text('BAŞLAT'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: failColor),
+              onPressed: () => link.command('disarm'),
+              icon: const Icon(Icons.stop_rounded, size: 18),
+              label: const Text('DURDUR'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: () => link.command('cal'),
+            icon: const Icon(Icons.tune, size: 16),
+            label: const Text('Kalibre'),
+          ),
+        ]),
+      ),
+      Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Row(children: [
           Expanded(child: _MiniStat(Icons.battery_std, batteryText(tel?.battery))),

@@ -384,7 +384,7 @@ class _TestRunScreenState extends State<TestRunScreen> {
       (_cam.isReady, 'Kamera açık', true),
       (_robotVisible, 'Robot işaretçisi okunuyor', true),
       (_boxVisible, 'İlaç kutusu işaretçisi okunuyor', widget.task == TaskType.integrated),
-      (_stationVisible, 'İstasyon işaretçisi okunuyor', _cameraOnly),
+      (_stationVisible, 'İstasyon işaretçisi okunuyor', _hasStationTask),
       (_settings.recordVideo, 'Video kaydı açık', false),
     ];
   }
