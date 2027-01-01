@@ -46,7 +46,6 @@ class _TestRunScreenState extends State<TestRunScreen> {
   late final MarkerPoseEstimator _est;
 
   _Phase _phase = _Phase.ready;
-  ExpectedMove _expected = ExpectedMove.forward;
   final _watch = Stopwatch();
   DateTime? _startedAt;
   bool _recording = false;
@@ -174,7 +173,6 @@ class _TestRunScreenState extends State<TestRunScreen> {
     _eval = TaskEvaluator(
       task: widget.task,
       settings: _settings,
-      expected: widget.task == TaskType.direction ? _expected : null,
       // Positions are relative to the station marker, so the station is the origin.
       stationFloor: _hasStationTask && _est.hasStation ? Offset.zero : null,
       headingMarkersConfigured: true,
@@ -235,7 +233,8 @@ class _TestRunScreenState extends State<TestRunScreen> {
       'app': 'robot_monitor 1.0.0',
       'task': widget.task.name,
       'params': {
-        if (widget.task == TaskType.direction) 'expected': _expected.name,
+        if (widget.task == TaskType.direction && _eval!.effectiveExpected != null)
+          'expected': _eval!.effectiveExpected!.name,
         if (st != null) 'station': [_r(st.dx), _r(st.dy)],
       },
       'startedAtMs': _startedAt!.millisecondsSinceEpoch,
@@ -395,20 +394,17 @@ class _TestRunScreenState extends State<TestRunScreen> {
         const SizedBox(height: 6),
         Text(widget.task.description, style: t.textTheme.bodySmall),
         if (widget.task == TaskType.direction) ...[
-          const SizedBox(height: 10),
-          Text('Eldivenle verilecek komut', style: t.textTheme.labelLarge),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          const SizedBox(height: 8),
+          Row(
             children: [
-              for (final m in ExpectedMove.values)
-                ChoiceChip(
-                  avatar: Icon(m.icon, size: 16),
-                  label: Text(m.label),
-                  selected: _expected == m,
-                  onSelected: (_) => setState(() => _expected = m),
+              const Icon(Icons.sensors, size: 16),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Yön komutu eldivenden/robottan otomatik algılanır.',
+                  style: t.textTheme.bodySmall,
                 ),
+              ),
             ],
           ),
         ],

@@ -81,6 +81,20 @@ class TaskEvaluator {
   final Offset? stationFloor;
   final bool headingMarkersConfigured;
 
+  /// Direction inferred automatically from incoming robot/glove telemetry (`mot`).
+  ExpectedMove? detectedExpected;
+  ExpectedMove? get effectiveExpected => expected ?? detectedExpected;
+
+  static ExpectedMove? _motionToExpected(String? mot) {
+    return switch (mot?.trim().toLowerCase()) {
+      'fwd' || 'forward' => ExpectedMove.forward,
+      'back' || 'backward' || 'rev' => ExpectedMove.backward,
+      'left' => ExpectedMove.left,
+      'right' => ExpectedMove.right,
+      _ => null,
+    };
+  }
+
   // ---- Camera evidence ----
   int frames = 0, visibleFrames = 0;
   int boxVisibleFrames = 0;
@@ -247,6 +261,13 @@ class TaskEvaluator {
 
   void addTelemetry(double t, Telemetry tel) {
     telemetryCount++;
+    if (task == TaskType.direction && expected == null && detectedExpected == null) {
+      final detected = _motionToExpected(tel.motion);
+      if (detected != null) {
+        detectedExpected = detected;
+        events.add({'t': _r(t), 'event': 'command_detected', 'dir': detected.name});
+      }
+    }
     // When robot IMU tilt is available, prefer it over noisier camera ArUco tilt.
     if (tel.tilt != null) {
       _lastImuTiltT = t;
@@ -356,9 +377,22 @@ class TaskEvaluator {
           MapEntry('Kayma', m(net)),
           MapEntry('En büyük eğim', '${maxAbsTilt.toStringAsFixed(1)}°'),
         ],
-      TaskType.direction => (expected?.isTurn ?? false)
-          ? [MapEntry('Dönüş', '${radToDeg(headingChangeRad).toStringAsFixed(0)}°')]
-          : [MapEntry('Kat edilen', m(net)), MapEntry('Yol', m(pathM))],
+      TaskType.direction => switch (effectiveExpected) {
+          null => [
+              const MapEntry('Komut', 'Bekleniyor…'),
+              MapEntry('Kat edilen', m(net)),
+              MapEntry('Yol', m(pathM)),
+            ],
+          final exp when exp.isTurn => [
+              MapEntry('Komut', exp.label),
+              MapEntry('Dönüş', '${radToDeg(headingChangeRad).toStringAsFixed(0)}°'),
+            ],
+          final exp => [
+              MapEntry('Komut', exp.label),
+              MapEntry('Kat edilen', m(net)),
+              MapEntry('Yol', m(pathM)),
+            ],
+        },
       TaskType.charging => [
           MapEntry('Şarj konumuna uzaklık', station),
           MapEntry('Kenetlenme', latch),
@@ -415,8 +449,15 @@ class TaskEvaluator {
         c.add(camera());
 
       case TaskType.direction:
-        final exp = expected ?? ExpectedMove.forward;
-        if (exp.isTurn) {
+        final exp = effectiveExpected;
+        if (exp == null) {
+          c.add(const Criterion('Doğru yön', false, 'Eldivenden/robottan yön komutu alınamadı'));
+          c.add(Criterion(
+            'Kat edilen mesafe (0,8–1,2 m)',
+            net != null && net >= Spec.minDistanceM && net <= Spec.maxDistanceM,
+            net == null ? 'Konum ölçülemedi' : '${net.toStringAsFixed(2)} m (yol ${pathM.toStringAsFixed(2)} m)',
+          ));
+        } else if (exp.isTurn) {
           final deg = radToDeg(headingChangeRad);
           final measured = deg.abs() < 20 ? null : (deg > 0 ? ExpectedMove.left : ExpectedMove.right);
           c.add(Criterion('Doğru yön (${exp.label})', headingMarkersConfigured && measured == exp,

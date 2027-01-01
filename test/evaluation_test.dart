@@ -55,7 +55,7 @@ class Sim {
   double? autoAt;
 
   /// Drives for [seconds] at [v] m/s along the heading while turning at [w] °/s.
-  void run(double seconds, {double v = 0, double w = 0}) {
+  void run(double seconds, {double v = 0, double w = 0, String? mot}) {
     final dt = 1 / fps;
     final end = t + seconds;
     while (t < end - 1e-9) {
@@ -88,7 +88,7 @@ class Sim {
         tiltDeg: visible && cameraTilt ? tilt : null,
       );
       if (t >= _nextTel - 1e-9) {
-        eval.addTelemetry(t, Telemetry(receivedAt: DateTime.now(), battery: bat, charging: chg, tilt: tilt));
+        eval.addTelemetry(t, Telemetry(receivedAt: DateTime.now(), battery: bat, charging: chg, tilt: tilt, motion: mot));
         _nextTel += 1.0;
       }
       eval.addPose(pose, analyzer.update(pose, tilt));
@@ -429,6 +429,43 @@ void main() {
         ..run(3);
       expect(turn(ExpectedMove.left).finish().passed, isTrue);
       expect(crit(turn(ExpectedMove.right).finish(), 'Doğru yön'), isFalse);
+    });
+
+    test('auto-detects forward command from telemetry without manual expected', () {
+      final s = Sim(TaskType.direction)
+        ..run(1, mot: 'idle')
+        ..run(5, v: 0.2, mot: 'fwd')
+        ..run(4, mot: 'idle');
+      expect(s.eval.effectiveExpected, ExpectedMove.forward);
+      final r = s.finish();
+      expect(r.passed, isTrue, reason: r.criteria.map((c) => '${c.label}: ${c.detail}').join('\n'));
+    });
+
+    test('auto-detects left turn from telemetry without manual expected', () {
+      final s = Sim(TaskType.direction)
+        ..run(1, mot: 'idle')
+        ..run(3, w: 30, mot: 'left')
+        ..run(3, mot: 'idle');
+      expect(s.eval.effectiveExpected, ExpectedMove.left);
+      expect(s.finish().passed, isTrue);
+    });
+
+    test('auto-detected command fails when robot moves opposite way', () {
+      final s = Sim(TaskType.direction)
+        ..run(1, mot: 'idle')
+        ..run(5, v: -0.2, mot: 'fwd')
+        ..run(3, mot: 'idle');
+      final r = s.finish();
+      expect(crit(r, 'Doğru yön'), isFalse);
+    });
+
+    test('fails when no direction command is received in auto mode', () {
+      final s = Sim(TaskType.direction)
+        ..run(1, mot: 'idle')
+        ..run(5, v: 0.2, mot: 'idle')
+        ..run(3, mot: 'idle');
+      final r = s.finish();
+      expect(crit(r, 'Doğru yön'), isFalse);
     });
   });
 
